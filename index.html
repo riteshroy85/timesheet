@@ -59,6 +59,17 @@
   .summary { margin-top:18px; padding:12px; border-radius:10px; background:rgba(128,128,128,.12); display:grid;
              grid-template-columns:1fr 1fr; gap:8px; text-align:center; }
   .summary b { display:block; font-size:1.3rem; }
+  .hint { margin-top:4px; min-height:1.2em; font-size:.9rem; font-weight:600; color:var(--accent); }
+  .link.danger { color:var(--err); }
+  .rec { display:flex; justify-content:space-between; align-items:center; gap:8px; border:1px solid var(--line);
+         border-radius:12px; padding:10px 12px; margin-top:8px; }
+  .rec .info { min-width:0; }
+  .rec .info b { display:block; }
+  .rec .info span { font-size:.85rem; color:var(--muted); }
+  .rec .acts { display:flex; gap:6px; flex-shrink:0; }
+  .rec .acts button { padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:transparent;
+                      color:var(--text); font-size:.8rem; font-family:inherit; }
+  .rec .acts button.danger { color:var(--err); }
   .inline { display:flex; gap:8px; align-items:stretch; }
   .inline input { margin-top:6px; flex:1; min-width:0; }
   .small { margin-top:6px; padding:0 18px; border:0; border-radius:10px; background:var(--accent); color:#fff;
@@ -142,19 +153,24 @@
     <input type="date" id="date">
 
     <div class="two">
-      <div><label for="start">Start time</label><input type="time" id="start"></div>
-      <div><label for="end">End time</label><input type="time" id="end"></div>
+      <div><label for="start">Start time</label><input type="time" id="start"><div class="hint" id="startHint"></div></div>
+      <div><label for="end">End time</label><input type="time" id="end"><div class="hint" id="endHint"></div></div>
     </div>
 
     <label for="brk">Total break (hours)</label>
-    <input type="number" id="brk" min="0" max="24" step="0.25" inputmode="decimal" placeholder="e.g. 0.5 or 1.25">
+    <input type="number" id="brk" min="0" max="12" step="0.25" inputmode="decimal" placeholder="e.g. 0.5 or 1.25">
+    <div class="muted note">Start to end, including the break, can't be more than 12 hours. Check AM and PM.</div>
 
     <button class="save" id="saveBtn">Save</button>
+    <button class="link danger hidden" id="deleteBtn">Delete this entry</button>
 
     <div class="summary" id="summary">
       <div><span class="muted">Total hrs</span><b id="totalVal">--</b></div>
       <div><span class="muted">In-hrs</span><b id="inVal">--</b></div>
     </div>
+
+    <label>Your recent entries</label>
+    <div id="recentList"></div>
 
     <button class="link hidden" id="adminBtn">Admin: manage users</button>
     <button class="link" id="logout">Log out</button>
@@ -320,6 +336,7 @@
     $('hello').textContent = 'Hi, ' + r.name;
     $('date').value = r.entry.date;
     fill(r.entry);
+    renderRecent(r.recent || []);
   }
 
   $('toRegister').onclick = toRegister;
@@ -422,13 +439,86 @@
     });
   };
 
+  // ---- time helpers ----
+  var MAX_DAY_HRS = 12;       // start to end, break included (the script enforces this too)
+  var EARLY_START = '09:00';  // earlier starts ask "is that right?", since AM/PM slips are common
+  var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+  function fmt12(t) {  // '17:30' -> '5:30 PM'
+    if (!t) return '';
+    var p = t.split(':'), h = +p[0];
+    return ((h % 12) || 12) + ':' + p[1] + ' ' + (h < 12 ? 'AM' : 'PM');
+  }
+  function fmtDate(date, day) {  // '2026-12-02', 'Wednesday' -> 'Wed, 2 Dec'
+    var p = date.split('-');
+    return (day ? day.slice(0, 3) + ', ' : '') + (+p[2]) + ' ' + MONTHS[+p[1] - 1];
+  }
+  function hoursBetween(s, e) {  // same rule as the script: an end before the start means past midnight
+    var a = s.split(':'), b = e.split(':');
+    var m = (+b[0] * 60 + +b[1]) - (+a[0] * 60 + +a[1]);
+    if (m < 0) m += 1440;
+    return Math.round(m / 60 * 100) / 100;
+  }
+
+  // Shows the chosen time in 12-hour form under each time box so AM/PM is obvious.
+  function updateHints() {
+    $('startHint').textContent = fmt12($('start').value);
+    $('endHint').textContent = fmt12($('end').value);
+  }
+  $('start').oninput = $('end').oninput = updateHints;
+
   function fill(en) {
     $('start').value = en.start;
     $('end').value = en.end;
     $('brk').value = en.brk;
     $('totalVal').textContent = en.total === '' ? '--' : en.total;
     $('inVal').textContent = en.inHrs === '' ? '--' : en.inHrs;
+    $('deleteBtn').classList.toggle('hidden', !en.start); // only offer delete when this date has an entry
+    updateHints();
   }
+
+  // ---- recent entries: tap Edit to load one into the form, or Delete to remove a wrong one ----
+  function renderRecent(list) {
+    var box = $('recentList');
+    box.innerHTML = '';
+    if (!list.length) { box.appendChild(el('div', 'muted note', 'No entries yet.')); return; }
+    list.forEach(function (r) {
+      var row = el('div', 'rec');
+      var info = el('div', 'info');
+      info.appendChild(el('b', '', fmtDate(r.date, r.day)));
+      var times = fmt12(r.start) + ' – ' + (r.end ? fmt12(r.end) : 'no end time');
+      var extra = [];
+      if (r.brk !== '') extra.push('break ' + r.brk + 'h');
+      if (r.inHrs !== '') extra.push(r.inHrs + 'h in');
+      info.appendChild(el('span', '', times + (extra.length ? ' · ' + extra.join(' · ') : '')));
+      var acts = el('div', 'acts');
+      var edit = el('button', '', 'Edit');
+      edit.onclick = function () {
+        $('date').value = r.date;
+        fill(r);
+        msg('Editing ' + fmtDate(r.date, r.day) + '. Change it and tap Save.');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+      var del = el('button', 'danger', 'Delete');
+      del.onclick = function () { deleteEntry(r.date, r.day); };
+      acts.appendChild(edit); acts.appendChild(del);
+      row.appendChild(info); row.appendChild(acts);
+      box.appendChild(row);
+    });
+  }
+
+  function deleteEntry(date, day) {
+    if (!confirm('Delete your entry for ' + fmtDate(date, day) + '?\n\nThis cannot be undone.')) return;
+    msg('Deleting…');
+    api({ action: 'delete', date: date })
+      .then(function (en) {
+        if ($('date').value === date) fill(en); // clear the form only if it was showing this day
+        renderRecent(en.recent);
+        msg('Entry deleted.', 'ok');
+      })
+      .catch(function (e) { msg(e.message, 'err'); });
+  }
+  $('deleteBtn').onclick = function () { deleteEntry($('date').value, ''); };
 
   // Changing the date loads whatever was already saved for that day.
   $('date').onchange = function () {
@@ -441,11 +531,26 @@
 
   $('saveBtn').onclick = function () {
     if (!$('date').value) return msg('Pick a date.', 'err');
-    if (!$('start').value) return msg('Enter a start time.', 'err');
+    var start = $('start').value, end = $('end').value, brk = $('brk').value;
+    if (!start) return msg('Enter a start time.', 'err');
+
+    // Catch the usual AM/PM slips before saving (the script re-checks these).
+    var total = end ? hoursBetween(start, end) : '';
+    if (total !== '' && total > MAX_DAY_HRS) {
+      return msg(fmt12(start) + ' to ' + fmt12(end) + ' is ' + total + ' hours. The most allowed is ' + MAX_DAY_HRS + ' (break included). Check AM/PM.', 'err');
+    }
+    if (brk !== '' && (isNaN(+brk) || +brk < 0 || +brk > MAX_DAY_HRS)) return msg('Break must be between 0 and ' + MAX_DAY_HRS + ' hours.', 'err');
+    if (total !== '' && brk !== '' && +brk > total) return msg('Break is longer than the time between start and end.', 'err');
+
+    if (start < EARLY_START && !confirm('Your start time is ' + fmt12(start) + ', which is before ' + fmt12(EARLY_START) + '.\n\nIs that correct? Check AM and PM.\n\nOK = save as it is\nCancel = go back and change it')) {
+      $('start').focus();
+      return;
+    }
+
     $('saveBtn').disabled = true;
     msg('Saving…');
-    api({ action: 'save', date: $('date').value, start: $('start').value, end: $('end').value, breakHrs: $('brk').value })
-      .then(function (en) { fill(en); msg('Saved ✓', 'ok'); })
+    api({ action: 'save', date: $('date').value, start: start, end: end, breakHrs: brk })
+      .then(function (en) { fill(en); renderRecent(en.recent); msg('Saved ✓', 'ok'); })
       .catch(function (e) { msg(e.message, 'err'); })
       .then(function () { $('saveBtn').disabled = false; });
   };

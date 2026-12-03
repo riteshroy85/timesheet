@@ -18,6 +18,8 @@ var MAX_FAILS_GLOBAL = 30;   // ...wrong registration codes allowed across all d
 var LOCKOUT_SECONDS = 600;
 var PIN_MIN = 6;             // PIN length rules for new registrations
 var PIN_MAX = 8;
+var MAX_DAY_HRS = 12;        // start to end, break included, may not exceed this
+var RECENT_ENTRIES = 14;     // how many of a user's latest days the app lists for edit / delete
 
 // Timesheet column numbers
 var C = { NAME: 1, EMAIL: 2, DATE: 3, DAY: 4, START: 5, END: 6, BREAK: 7, TOTAL: 8, IN: 9 };
@@ -79,9 +81,10 @@ function doGet() {
 /**
  * Body (JSON sent as text/plain): { action, email, pin, deviceId, ... }
  *   register : name, email, code, newPin -> { name, entry }  (no pin needed; creates or claims a user)
- *   login : email + pin -> { name, admin, entry }            (entry for today; PINs need not be unique)
+ *   login : email + pin -> { name, admin, entry, recent }    (entry for today; PINs need not be unique)
  *   get   : date                -> entry
- *   save  : date, start, end, breakHrs -> entry
+ *   save  : date, start, end, breakHrs -> entry (+ recent)   (start to end must be 12 hrs or less)
+ *   delete: date                -> entry (+ recent)          (removes the user's row for that date)
  *   admin_list | admin_add | admin_reset | admin_active | admin_delete | admin_code   (admins only)
  */
 function doPost(e) {
@@ -90,7 +93,7 @@ function doPost(e) {
     var deviceId = String(req.deviceId || '').slice(0, 64);
     if (req.action === 'register') {
       var created = register_(req, deviceId);
-      return json_({ ok: true, data: { name: created.name, admin: created.admin, entry: entry_(created.email, today_()) } });
+      return json_({ ok: true, data: { name: created.name, admin: created.admin, entry: entry_(created.email, today_()), recent: recent_(created.email) } });
     }
     var user = authenticate_(req.email, req.pin, deviceId);
     if (String(req.action).indexOf('admin_') === 0) {
@@ -98,11 +101,13 @@ function doPost(e) {
       return json_({ ok: true, data: admin_(user, req) });
     }
     if (req.action === 'login') {
-      return json_({ ok: true, data: { name: user.name, admin: user.admin, entry: entry_(user.email, today_()) } });
+      return json_({ ok: true, data: { name: user.name, admin: user.admin, entry: entry_(user.email, today_()), recent: recent_(user.email) } });
     } else if (req.action === 'get') {
       return json_({ ok: true, data: entry_(user.email, checkDate_(req.date)) });
     } else if (req.action === 'save') {
       return json_({ ok: true, data: save_(user, req) });
+    } else if (req.action === 'delete') {
+      return json_({ ok: true, data: delete_(user, req) });
     }
     throw new Error('Unknown action.');
   } catch (err) {
@@ -287,11 +292,14 @@ function save_(user, req) {
   var brk = '';
   if (req.breakHrs !== '' && req.breakHrs != null) {
     brk = Number(req.breakHrs);
-    if (isNaN(brk) || brk < 0 || brk > 24) throw new Error('Break must be between 0 and 24 hours.');
+    if (isNaN(brk) || brk < 0 || brk > MAX_DAY_HRS) throw new Error('Break must be between 0 and ' + MAX_DAY_HRS + ' hours.');
     brk = round2_(brk);
   }
 
   var total = total_(start, end);
+  if (total !== '' && total > MAX_DAY_HRS) {
+    throw new Error('Start to end (break included) is ' + total + ' hours. The most allowed is ' + MAX_DAY_HRS + '. Check AM/PM on your times.');
+  }
   var inHrs = total === '' ? '' : Math.max(0, round2_(total - (brk || 0)));
   if (total !== '' && brk > total) throw new Error('Break is longer than the time worked.');
 
@@ -309,7 +317,45 @@ function save_(user, req) {
   } finally {
     lock.releaseLock();
   }
-  return entry_(user.email, date);
+  return withRecent_(entry_(user.email, date), user.email);
+}
+
+/** Deletes the signed-in user's row for the given date (a wrong entry). Other people's rows are never touched. */
+function delete_(user, req) {
+  var date = checkDate_(req.date);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var sheet = logSheet_();
+    var row = findRow_(sheet, date, user.email);
+    if (!row) throw new Error('There is no entry to delete for that date.');
+    sheet.deleteRow(row);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+  return withRecent_(entry_(user.email, date), user.email);
+}
+
+function withRecent_(entry, email) {
+  entry.recent = recent_(email);
+  return entry;
+}
+
+/** The user's latest entries, newest first, for the edit / delete list. */
+function recent_(email) {
+  var data = logSheet_().getDataRange().getDisplayValues();
+  var out = [];
+  for (var i = 1; i < data.length; i++) {
+    var r = data[i];
+    if (String(r[C.EMAIL - 1]).toLowerCase() !== email) continue;
+    out.push({
+      date: r[C.DATE - 1], day: r[C.DAY - 1], start: r[C.START - 1], end: r[C.END - 1],
+      brk: r[C.BREAK - 1], total: r[C.TOTAL - 1], inHrs: r[C.IN - 1]
+    });
+  }
+  out.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+  return out.slice(0, RECENT_ENTRIES);
 }
 
 // ---------- helpers ----------

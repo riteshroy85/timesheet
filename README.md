@@ -73,6 +73,9 @@ Note: a free GitHub account needs the repository to be **public** for Pages. The
 
 - After editing `Code.gs`, use **Deploy > Manage deployments > Edit > New version** (the URL stays the same).
 - The form takes Date, Start time, End time and total Break in hours (e.g. 0.75). Saving again for the same date overwrites that day's row.
+- **Fixing a wrong entry:** the entry screen lists the user's 14 latest days under **Your recent entries**. **Edit** loads one into the form (change it and Save), and **Delete** removes it. **Delete this entry** appears under Save when the chosen date already has an entry. Users can only edit or delete their own rows; deleting removes the row from the `Timesheet` tab.
+- **AM/PM safety:** each time box shows its 12-hour form underneath (e.g. "5:30 PM"). A start time before 9:00 AM asks "Is that correct?" before saving. Change the 9:00 rule with `EARLY_START` in `index.html`.
+- **12-hour limit:** start to end, break included, can't be more than 12 hours. Both the screen and the script reject it, so it can't be bypassed from the app. Change it with `MAX_DAY_HRS` in `Code.gs` and in `index.html`. An end time earlier than the start is treated as past midnight (a night shift), so 9:00 to 5:00 is read as 20 hours and rejected.
 - Total Hrs = End - Start, In-Hrs = Total Hrs - Break.
 - **Signing in:** staff enter their email and PIN. The phone remembers the email (and keeps it after log out), so next time only the keypad shows. "Not you? Use a different email" changes it. The email is saved only after a successful sign-in or registration.
 - 5 wrong PINs lock that email for 10 minutes, whatever phone is used, and also lock that phone for 10 minutes. Other staff are unaffected. Wrong email and wrong PIN show the same message.
