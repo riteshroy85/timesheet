@@ -251,7 +251,7 @@
   // 4 outlined placeholders; they fill as you type and grow for longer PINs.
   function drawDots() {
     $('dots').innerHTML = '';
-    for (var i = 0; i < Math.max(4, pin.length); i++) {
+    for (var i = 0; i < Math.max(6, pin.length); i++) {
       var d = document.createElement('div'); d.className = i < pin.length ? 'dot on' : 'dot'; $('dots').appendChild(d);
     }
     $('unlock').disabled = pin.length === 0;
