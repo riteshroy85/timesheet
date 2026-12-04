@@ -18,7 +18,6 @@ var MAX_FAILS_GLOBAL = 30;   // ...wrong registration codes allowed across all d
 var LOCKOUT_SECONDS = 600;
 var PIN_MIN = 6;             // PIN length rules for new registrations
 var PIN_MAX = 8;
-var MAX_DAY_HRS = 12;        // start to end, break included, may not exceed this
 var RECENT_ENTRIES = 14;     // how many of a user's latest days the app lists for edit / delete
 
 // Timesheet column numbers
@@ -83,7 +82,7 @@ function doGet() {
  *   register : name, email, code, newPin -> { name, entry }  (no pin needed; creates or claims a user)
  *   login : email + pin -> { name, admin, entry, recent }    (entry for today; PINs need not be unique)
  *   get   : date                -> entry
- *   save  : date, start, end, breakHrs -> entry (+ recent)   (start to end must be 12 hrs or less)
+ *   save  : date, start, end, breakHrs -> entry (+ recent)   (the app warns about days over 12 hrs; the script accepts them)
  *   delete: date                -> entry (+ recent)          (removes the user's row for that date)
  *   admin_list | admin_add | admin_reset | admin_active | admin_delete | admin_code   (admins only)
  */
@@ -292,14 +291,11 @@ function save_(user, req) {
   var brk = '';
   if (req.breakHrs !== '' && req.breakHrs != null) {
     brk = Number(req.breakHrs);
-    if (isNaN(brk) || brk < 0 || brk > MAX_DAY_HRS) throw new Error('Break must be between 0 and ' + MAX_DAY_HRS + ' hours.');
+    if (isNaN(brk) || brk < 0 || brk > 24) throw new Error('Break must be between 0 and 24 hours.');
     brk = round2_(brk);
   }
 
   var total = total_(start, end);
-  if (total !== '' && total > MAX_DAY_HRS) {
-    throw new Error('Start to end (break included) is ' + total + ' hours. The most allowed is ' + MAX_DAY_HRS + '. Check AM/PM on your times.');
-  }
   var inHrs = total === '' ? '' : Math.max(0, round2_(total - (brk || 0)));
   if (total !== '' && brk > total) throw new Error('Break is longer than the time worked.');
 

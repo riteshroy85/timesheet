@@ -158,8 +158,8 @@
     </div>
 
     <label for="brk">Total break (hours)</label>
-    <input type="number" id="brk" min="0" max="12" step="0.25" inputmode="decimal" placeholder="e.g. 0.5 or 1.25">
-    <div class="muted note">Start to end, including the break, can't be more than 12 hours. Check AM and PM.</div>
+    <input type="number" id="brk" min="0" max="24" step="0.25" inputmode="decimal" placeholder="e.g. 0.5 or 1.25">
+    <div class="muted note">You'll get a warning if the day (start to end, break included) is over 12 hours. Check AM and PM.</div>
 
     <button class="save" id="saveBtn">Save</button>
     <button class="link danger hidden" id="deleteBtn">Delete this entry</button>
@@ -440,8 +440,8 @@
   };
 
   // ---- time helpers ----
-  var MAX_DAY_HRS = 12;       // start to end, break included (the script enforces this too)
-  var EARLY_START = '09:00';  // earlier starts ask "is that right?", since AM/PM slips are common
+  var LONG_DAY_HRS = 12;      // start to end, break included: longer days ask "is that right?" (a warning, not a block)
+  var EARLY_START = '09:00';  // earlier starts ask the same, since AM/PM slips are common
   var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
   function fmt12(t) {  // '17:30' -> '5:30 PM'
@@ -534,15 +534,17 @@
     var start = $('start').value, end = $('end').value, brk = $('brk').value;
     if (!start) return msg('Enter a start time.', 'err');
 
-    // Catch the usual AM/PM slips before saving (the script re-checks these).
     var total = end ? hoursBetween(start, end) : '';
-    if (total !== '' && total > MAX_DAY_HRS) {
-      return msg(fmt12(start) + ' to ' + fmt12(end) + ' is ' + total + ' hours. The most allowed is ' + MAX_DAY_HRS + ' (break included). Check AM/PM.', 'err');
-    }
-    if (brk !== '' && (isNaN(+brk) || +brk < 0 || +brk > MAX_DAY_HRS)) return msg('Break must be between 0 and ' + MAX_DAY_HRS + ' hours.', 'err');
+    if (brk !== '' && (isNaN(+brk) || +brk < 0 || +brk > 24)) return msg('Break must be between 0 and 24 hours.', 'err');
     if (total !== '' && brk !== '' && +brk > total) return msg('Break is longer than the time between start and end.', 'err');
 
-    if (start < EARLY_START && !confirm('Your start time is ' + fmt12(start) + ', which is before ' + fmt12(EARLY_START) + '.\n\nIs that correct? Check AM and PM.\n\nOK = save as it is\nCancel = go back and change it')) {
+    // Soft checks for the usual AM/PM slips: warn, and let the user save anyway if it is right.
+    var warnings = [];
+    if (start < EARLY_START) warnings.push('Your start time is ' + fmt12(start) + ', which is before ' + fmt12(EARLY_START) + '.');
+    if (total !== '' && total > LONG_DAY_HRS) {
+      warnings.push(fmt12(start) + ' to ' + fmt12(end) + ' is ' + total + ' hours (break included), which is more than ' + LONG_DAY_HRS + '.');
+    }
+    if (warnings.length && !confirm(warnings.join('\n\n') + '\n\nIs that correct? Check AM and PM.\n\nOK = save as it is\nCancel = go back and change it')) {
       $('start').focus();
       return;
     }
